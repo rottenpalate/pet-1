@@ -1,5 +1,5 @@
 // My Little Family — backend (bilingual: ko / en)
-// State lives in a chat-scoped variable (no userId needed). The active chat is tracked via events.
+// State lives in a chat-scoped variable (no userId needed). Up to MAX_PETS pets per chat, each with its own care stats, bond and diary. The active chat is tracked via events.
 // Right before generation, an interceptor injects the pet's situation into the prompt
 // (so it shows up in the story) and occasionally triggers a small life event.
 //
@@ -16,24 +16,32 @@ const today = () => {
   const d = new Date();
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 };
+const MAX_PETS = 2;
+const CARE0 = () => ({ hunger: 70, hydration: 75, energy: 80, mood: 80, hygiene: 85, health: 100 });
 const fresh = () => ({
-  version: 1, pet: null,
-  care: { hunger: 70, hydration: 75, energy: 80, mood: 80, hygiene: 85, health: 100 },
-  bond: { character: 0, user: 0 }, diary: [], likes: [], dislikes: [],
+  version: 2, pets: [],
   lastEventAt: 0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
 });
 const clamp = n => Math.max(0, Math.min(100, Number(n) || 0));
+function normPet(p) {
+  return {
+    ...p,
+    care: { ...CARE0(), ...(p.care || {}) },
+    bond: { character: 0, user: 0, ...(p.bond || {}) },
+    diary: Array.isArray(p.diary) ? p.diary.slice(-150) : []
+  };
+}
+// Older saves (0.6.x and before) kept a single pet at the top level: { pet, care, bond, diary }.
+// They are moved into pets[0] on read, so existing chats keep their pet, stats and diary.
 function normalize(value) {
   const d = fresh();
   if (!value || typeof value !== 'object') return d;
-  return {
-    ...d, ...value,
-    care: { ...d.care, ...(value.care || {}) },
-    bond: { ...d.bond, ...(value.bond || {}) },
-    diary: Array.isArray(value.diary) ? value.diary.slice(-150) : [],
-    likes: Array.isArray(value.likes) ? value.likes : [],
-    dislikes: Array.isArray(value.dislikes) ? value.dislikes : []
-  };
+  const { pet, care, bond, diary, likes, dislikes, ...rest } = value;
+  let pets = Array.isArray(value.pets) ? value.pets : [];
+  if (!pets.length && pet && typeof pet === 'object') pets = [{ ...pet, id: pet.id || 'p1', care, bond, diary }];
+  pets = pets.filter(x => x && typeof x === 'object').slice(0, MAX_PETS)
+    .map((x, i) => normPet({ ...x, id: x.id || 'p' + (i + 1) }));
+  return { ...d, ...rest, version: 2, pets };
 }
 function ageDays(date) {
   const birth = new Date(date + 'T00:00:00');
@@ -59,6 +67,9 @@ const SPECIES_NAMES = {
   corgi: { ko: '웰시코기', en: 'Welsh Corgi' },
   dachshund: { ko: '닥스훈트', en: 'Dachshund' },
   white_dog: { ko: '흰색 소형견', en: 'Small white dog' },
+  doberman_white: { ko: '도베르만(흰색)', en: 'Doberman (white)' },
+  doberman_tan: { ko: '도베르만(탄)', en: 'Doberman (tan)' },
+  beauceron: { ko: '보스롱', en: 'Beauceron' },
   guinea_brown: { ko: '기니피그(갈색)', en: 'Guinea pig (brown)' },
   guinea_calico: { ko: '기니피그(삼색)', en: 'Guinea pig (tricolor)' },
   chinchilla: { ko: '친칠라', en: 'Chinchilla' },
@@ -129,7 +140,7 @@ const L10N = {
     defaultPersonality: '아직 알아가는 중',
     none: '없음',
     who: { user: '유저', character: '캐릭터' },
-    injectHeader: '[우리의 작은 가족 — 이 대화방의 반려동물]',
+    injectHeader: n => (n > 1 ? '[우리의 작은 가족 — 이 대화방의 반려동물들]' : '[우리의 작은 가족 — 이 대화방의 반려동물]'),
     breakdown: 'My Little Family — 펫 상황',
     first: n => `${n}을(를) 가족으로 맞이했다. 함께 돌보기 시작했다.`,
     careSentence: (who, n, a) => `${who}가 ${n}에게 ${a}.`,
@@ -143,10 +154,11 @@ const L10N = {
       `상태: 기분 ${o.mood}/100, 건강 ${o.health}/100, 에너지 ${o.energy}/100, 포만감 ${o.hunger}/100`,
       `유대감: 캐릭터 ${o.bondCharacter}/100, 유저 ${o.bondUser}/100`,
       `최근 기록: ${o.recent || '없음'}`,
-      `이 반려동물 ${o.name}은(는) 지금 장면에 실제로 함께 있다. 상황이 맞으면 자연스럽게 등장시키거나 언급하고, 현재 상태·최근 일에 맞게 반응해도 좋다(캐릭터와 유저를 구분해 인식한다). 단, 억지로 끼워넣지 말고, 기록되지 않은 사건을 지어내지 말며, 유저의 행동·감정·대사는 대신 정하지 않는다.`
     ].join('\n'),
+    present: (names, count) => `${count > 1 ? '이 반려동물들(' + names + ')은(는)' : '이 반려동물 ' + names + '은(는)'} 지금 장면에 실제로 함께 있다. 상황이 맞으면 자연스럽게 등장시키거나 언급하고, 현재 상태·최근 일에 맞게 반응해도 좋다(캐릭터와 유저를 구분해 인식한다). 단, 억지로 끼워넣지 말고, 기록되지 않은 사건을 지어내지 말며, 유저의 행동·감정·대사는 대신 정하지 않는다.`,
     err: {
       hasPet: '이 대화방에는 이미 반려동물이 있습니다.',
+      maxPets: `한 대화방에는 반려동물을 최대 ${MAX_PETS}마리까지 등록할 수 있습니다.`,
       needNameSpecies: '이름과 동물 종류를 입력해 주세요.',
       needPet: '먼저 이 대화방의 반려동물을 등록해 주세요.',
       badCare: '알 수 없는 돌봄 행동입니다.',
@@ -160,7 +172,7 @@ const L10N = {
     defaultPersonality: 'still getting to know them',
     none: 'none',
     who: { user: 'The user', character: 'The character' },
-    injectHeader: "[My Little Family — this chat's pet]",
+    injectHeader: n => (n > 1 ? "[My Little Family — this chat's pets]" : "[My Little Family — this chat's pet]"),
     breakdown: 'My Little Family — Pet status',
     first: n => `Welcomed ${n} into the family and started taking care of them together.`,
     careSentence: (who, n, a) => `${who} ${a.replace('{n}', n)}.`,
@@ -174,10 +186,11 @@ const L10N = {
       `Status: mood ${o.mood}/100, health ${o.health}/100, energy ${o.energy}/100, fullness ${o.hunger}/100`,
       `Bond: character ${o.bondCharacter}/100, user ${o.bondUser}/100`,
       `Recent log: ${o.recent || 'none'}`,
-      `${o.name} is physically present in the current scene. Work them in naturally or mention them when it fits, and react in line with their current state and recent events (the character and the user are recognized as different people). Don't force the pet in, don't invent events that aren't logged, and never decide the user's actions, feelings, or dialogue for them.`
     ].join('\n'),
+    present: (names, count) => `${names} ${count > 1 ? 'are' : 'is'} physically present in the current scene. Work them in naturally or mention them when it fits, and react in line with their current state and recent events (the character and the user are recognized as different people). Don't force the pet in, don't invent events that aren't logged, and never decide the user's actions, feelings, or dialogue for them.`,
     err: {
       hasPet: 'This chat already has a pet.',
+      maxPets: `A chat can have up to ${MAX_PETS} pets.`,
       needNameSpecies: 'Please enter a name and choose a type of animal.',
       needPet: 'Please register a pet for this chat first.',
       badCare: 'Unknown care action.',
@@ -190,9 +203,9 @@ const L10N = {
 function stage(days, lang) { return L10N[lang].stages[days < 90 ? 0 : days < 365 ? 1 : days < 2555 ? 2 : 3]; }
 
 // Diary entry -> text in the given language. Auto-generated entries carry k (kind), a (action/index), who.
-function entryText(e, s, lang) {
+function entryText(e, pet, lang) {
   const T = L10N[lang];
-  const n = s.pet ? s.pet.name : '';
+  const n = pet ? pet.name : '';
   try {
     if (e.k === 'first') return T.first(n);
     if (e.k === 'care' && T.care[e.a]) return T.careSentence(T.who[e.who === 'character' ? 'character' : 'user'], n, T.care[e.a]);
@@ -200,48 +213,57 @@ function entryText(e, s, lang) {
   } catch (err) { /* fall through to the stored text */ }
   return e.text;
 }
-function summary(s, lang) {
+function petSummary(p, lang) {
   const T = L10N[lang];
-  if (!s.pet) return T.noPet;
-  const p = s.pet, days = ageDays(p.birthDate);
+  const days = ageDays(p.birthDate);
   const personality = (!p.personality || p.personality === LEGACY_PERSONALITY) ? T.defaultPersonality : p.personality;
   return T.summary({
     name: p.name, species: speciesName(p, lang), breed: p.breed, birth: p.birthDate, days, stage: stage(days, lang), personality,
-    mood: s.care.mood, health: s.care.health, energy: s.care.energy, hunger: s.care.hunger,
-    bondCharacter: s.bond.character, bondUser: s.bond.user,
-    recent: s.diary.slice(-3).map(x => x.date + ' ' + entryText(x, s, lang)).join(' / ')
+    mood: p.care.mood, health: p.care.health, energy: p.care.energy, hunger: p.care.hunger,
+    bondCharacter: p.bond.character, bondUser: p.bond.user,
+    recent: p.diary.slice(-3).map(x => x.date + ' ' + entryText(x, p, lang)).join(' / ')
   });
+}
+function summary(s, lang) {
+  const T = L10N[lang];
+  if (!s.pets.length) return T.noPet;
+  const names = s.pets.map(p => p.name).join(lang === 'ko' ? ', ' : ' & ');
+  return s.pets.map(p => petSummary(p, lang)).join('\n\n') + '\n' + T.present(names, s.pets.length);
 }
 // What the UI receives: entry types as keys, auto-generated entries already in the current language.
 function view(s) {
   const lang = s.lang || DEFAULT_LANG;
-  return { ...s, lang: s.lang || null, diary: s.diary.map(e => ({ ...e, type: typeKey(e.type), text: entryText(e, s, lang) })) };
+  return {
+    ...s, lang: s.lang || null,
+    pets: s.pets.map(p => ({ ...p, diary: p.diary.map(e => ({ ...e, type: typeKey(e.type), text: entryText(e, p, lang) })) }))
+  };
 }
-function pushEntry(s, e) {
-  s.diary.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), date: today(), ...e });
-  s.diary = s.diary.slice(-150);
+function pushEntry(p, e) {
+  p.diary.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), date: today(), ...e });
+  p.diary = p.diary.slice(-150);
 }
-function logNote(s, text, type) { pushEntry(s, { type: typeKey(type), text: String(text).slice(0, 500) }); }
-function logSystem(s, lang, type, extra) {
+function logNote(p, text, type) { pushEntry(p, { type: typeKey(type), text: String(text).slice(0, 500) }); }
+function logSystem(p, lang, type, extra) {
   const e = { type, text: '', ...extra };
-  e.text = entryText(e, s, lang);
-  pushEntry(s, e);
+  e.text = entryText(e, p, lang);
+  pushEntry(p, e);
   return e.text;
 }
 
-function applyEvent(s, idx, lang) {
+function applyEvent(s, p, idx, lang) {
   const ev = EVENTS[idx];
-  for (const [k, v] of Object.entries(ev.care || {})) s.care[k] = clamp(s.care[k] + v);
-  if (ev.bond) { const who = Math.random() < 0.5 ? 'user' : 'character'; s.bond[who] = clamp(s.bond[who] + ev.bond); }
-  const text = logSystem(s, lang, 'event', { k: 'event', a: idx });
+  for (const [k, v] of Object.entries(ev.care || {})) p.care[k] = clamp(p.care[k] + v);
+  if (ev.bond) { const who = Math.random() < 0.5 ? 'user' : 'character'; p.bond[who] = clamp(p.bond[who] + ev.bond); }
+  const text = logSystem(p, lang, 'event', { k: 'event', a: idx });
   s.lastEventAt = Date.now();
   return text;
 }
 function maybeAutoEvent(s, lang) {
-  if (!s.pet) return null;
-  if (Date.now() - (s.lastEventAt || 0) < 9 * 60 * 1000) return null; // 9 min cooldown
+  if (!s.pets.length) return null;
+  if (Date.now() - (s.lastEventAt || 0) < 9 * 60 * 1000) return null; // 9 min cooldown (shared by all pets in the chat)
   if (Math.random() > 0.28) return null;
-  return applyEvent(s, Math.floor(Math.random() * EVENTS.length), lang);
+  const p = s.pets[Math.floor(Math.random() * s.pets.length)];
+  return applyEvent(s, p, Math.floor(Math.random() * EVENTS.length), lang);
 }
 
 // ── Active chat tracking ──
@@ -276,12 +298,12 @@ try {
       const chatId = context && context.chatId;
       if (!chatId) return messages;
       const s = await loadStateByChat(chatId);
-      if (!s.pet) return messages;
+      if (!s.pets.length) return messages;
       const lang = s.lang || DEFAULT_LANG;
       const T = L10N[lang];
       const ev = maybeAutoEvent(s, lang);   // occasionally a small life event happens
       if (ev) { try { await save(chatId, s); } catch (e) {} }
-      const injected = { role: 'system', content: T.injectHeader + '\n' + summary(s, lang) };
+      const injected = { role: 'system', content: T.injectHeader(s.pets.length) + '\n' + summary(s, lang) };
       return { messages: [injected, ...messages], breakdown: [{ messageIndex: 0, name: T.breakdown }] };
     } catch (e) { return messages; }
   }, 60);
@@ -301,41 +323,45 @@ spindle.onFrontendMessage(async (payload, userId) => {
 
     // Keep the chat's saved language in sync with what the person picked in the UI.
     let dirty = false;
-    if (wanted && state.pet && state.lang !== wanted) { state.lang = wanted; dirty = true; }
+    if (wanted && state.pets.length && state.lang !== wanted) { state.lang = wanted; dirty = true; }
 
     if (payload.type === 'load' || payload.type === 'setLang') {
       if (dirty) await save(chatId, state);
       return reply({ type: 'state', requestId: payload.requestId, chatAvailable: true, state: view(state) }, userId);
     }
     if (payload.type === 'create') {
-      if (state.pet) throw new Error(T.err.hasPet);
+      if (state.pets.length >= MAX_PETS) throw new Error(T.err.maxPets);
       const p = payload.pet || {};
       if (!String(p.name || '').trim() || !p.species) throw new Error(T.err.needNameSpecies);
       const species = String(p.species);
       state.lang = lang;
-      state.pet = {
+      const pet = {
+        id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
         name: String(p.name).trim().slice(0, 30), species,
         speciesLabel: (SPECIES_NAMES[species] && SPECIES_NAMES[species][lang]) || String(p.speciesLabel || species),
         breed: String(p.breed || '').slice(0, 60),
         sex: sexKey(p.sex), birthDate: p.birthDate || today(), adoptedAt: today(),
-        personality: String(p.personality || '').trim().slice(0, 100)
+        personality: String(p.personality || '').trim().slice(0, 100),
+        care: CARE0(), bond: { character: 0, user: 0 }, diary: []
       };
-      logSystem(state, lang, 'first', { k: 'first' });
+      logSystem(pet, lang, 'first', { k: 'first' });
+      state.pets.push(pet);
     } else {
-      if (!state.pet) throw new Error(T.err.needPet);
+      if (!state.pets.length) throw new Error(T.err.needPet);
+      const pet = state.pets.find(x => x.id === payload.petId) || state.pets[0];
       if (payload.type === 'care') {
         const a = CARE_ACTIONS[payload.action];
         if (!a) throw new Error(T.err.badCare);
-        for (const [k, v] of Object.entries(a.care)) state.care[k] = clamp(state.care[k] + v);
+        for (const [k, v] of Object.entries(a.care)) pet.care[k] = clamp(pet.care[k] + v);
         const actor = payload.actor === 'character' ? 'character' : 'user';
-        state.bond[actor] = clamp(state.bond[actor] + a.bond);
-        logSystem(state, lang, 'care', { k: 'care', a: payload.action, who: actor });
+        pet.bond[actor] = clamp(pet.bond[actor] + a.bond);
+        logSystem(pet, lang, 'care', { k: 'care', a: payload.action, who: actor });
       } else if (payload.type === 'diary') {
         const note = String(payload.text || '').trim();
         if (!note) throw new Error(T.err.needNote);
-        logNote(state, note, payload.category);
+        logNote(pet, note, payload.category);
       } else if (payload.type === 'event') {
-        applyEvent(state, Math.floor(Math.random() * EVENTS.length), lang);
+        applyEvent(state, pet, Math.floor(Math.random() * EVENTS.length), lang);
       } else {
         return;
       }
@@ -349,4 +375,4 @@ spindle.onFrontendMessage(async (payload, userId) => {
   }
 });
 
-spindle.log.info('My Little Family backend ready (interceptor + life events, ko/en).');
+spindle.log.info('My Little Family backend ready (interceptor + life events, up to ' + MAX_PETS + ' pets, ko/en).');
