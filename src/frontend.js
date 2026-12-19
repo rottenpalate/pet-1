@@ -21,7 +21,7 @@ ko:{
   navHome:'펫 홈',navCare:'돌보기',navDiary:'육성일지',navMemories:'추억 앨범',
   saving:'저장 중…',loading:'불러오는 중…',refresh:'새로고침',
   noChat:'먼저 캐릭터 대화방을 열어 주세요. 열면 자동으로 불러옵니다. (안 되면 아래 새로고침)',
-  createTitle:'새로운 가족을 맞이해요',createDesc:'이 대화방에서 캐릭터와 함께 키울 반려동물을 등록합니다. (최대 2마리)',addPet:'➕ 반려동물 추가',cancel:'취소',createTitle2:'두 번째 가족을 맞이해요',petsFull:'한 대화방에는 최대 2마리까지 키울 수 있어요.',
+  createTitle:'새로운 가족을 맞이해요',createDesc:'이 대화방에서 캐릭터와 함께 키울 반려동물을 등록합니다. (최대 2마리)',addPet:'➕ 반려동물 추가',removePet:n=>`🗑 ${n} 삭제`,removeAsk:n=>`${n}와(과) 모든 기록(일지 포함)이 영구 삭제됩니다. 정말 삭제할까요?`,removeYes:'삭제',cancel:'취소',createTitle2:'두 번째 가족을 맞이해요',petsFull:'한 대화방에는 최대 2마리까지 키울 수 있어요.',
   fType:'종류 *',fName:'이름 *',fBirth:'생일',fSex:'성별',fPers:'성격 / 특징',createBtn:'우리 가족으로 맞이하기',
   sex_unknown:'미상',sex_female:'암컷',sex_male:'수컷',
   g_cats:'고양이',g_dogs:'강아지',g_small:'소동물',g_rabbits:'토끼',g_birds:'새',g_misc:'기타',
@@ -46,7 +46,7 @@ en:{
   navHome:'Pet Home',navCare:'Care',navDiary:'Diary',navMemories:'Memories',
   saving:'Saving…',loading:'Loading…',refresh:'Refresh',
   noChat:'Open a character chat first. It loads automatically. (If it doesn\u2019t, tap Refresh below.)',
-  createTitle:'Welcome a new family member',createDesc:'Register a pet to raise together with the character in this chat. (Up to 2)',addPet:'➕ Add a pet',cancel:'Cancel',createTitle2:'Welcome a second family member',petsFull:'A chat can have up to 2 pets.',
+  createTitle:'Welcome a new family member',createDesc:'Register a pet to raise together with the character in this chat. (Up to 2)',addPet:'➕ Add a pet',removePet:n=>`🗑 Remove ${n}`,removeAsk:n=>`This permanently deletes ${n} and all of their diary entries. Remove?`,removeYes:'Remove',cancel:'Cancel',createTitle2:'Welcome a second family member',petsFull:'A chat can have up to 2 pets.',
   fType:'Type *',fName:'Name *',fBirth:'Birthday',fSex:'Sex',fPers:'Personality / traits',createBtn:'Welcome to the family',
   sex_unknown:'Unknown',sex_female:'Female',sex_male:'Male',
   g_cats:'Cats',g_dogs:'Dogs',g_small:'Small pets',g_rabbits:'Rabbits',g_birds:'Birds',g_misc:'Other',
@@ -112,7 +112,7 @@ export function setup(ctx){
     .mlc-prev{height:84px}.mlc-prev .mlc-sprite{height:76px;animation:mlcbob 2.6s ease-in-out infinite}
   `);
   const MAX_PETS=2;
-  let state=null,available=false,view='home',busy=false,error='',petHop=false,sel=null;
+  let state=null,available=false,view='home',busy=false,error='',petHop=false,sel=null,confirmDel=null;
   const pets=()=>(state&&state.pets)||[];
   const cur=()=>pets().find(x=>x.id===sel)||pets()[0]||null;
   let currentChatId=null; let seq=0; const pending=new Map(); let syncedKey=''; let formSnap=null;
@@ -160,7 +160,8 @@ export function setup(ctx){
     <p class="mlc-row" style="justify-content:center;margin:0 0 4px"><button class="mlc-btn" data-action="event">${tr('momentBtn')}</button></p>
     <section class="mlc-card"><b>${tr('condTitle')}</b><div class="mlc-grid">${stat(tr('st_mood'),p.care.mood)}${stat(tr('st_health'),p.care.health)}${stat(tr('st_hunger'),p.care.hunger)}${stat(tr('st_hydration'),p.care.hydration)}${stat(tr('st_energy'),p.care.energy)}${stat(tr('st_hygiene'),p.care.hygiene)}</div></section>
     <section class="mlc-card"><b>${tr('bondTitle')}</b><p class="mlc-muted">${tr('bondDesc')}</p><div class="mlc-grid">${stat(tr('bondCharacter'),p.bond.character)}${stat(tr('bondUser'),p.bond.user)}</div></section>
-    <section class="mlc-card"><b>${tr('recentTitle')}</b>${p.diary.slice(-3).reverse().map(e=>entryHtml(e)).join('')||`<p class="mlc-muted">${tr('noEntries')}</p>`}</section>`;
+    <section class="mlc-card"><b>${tr('recentTitle')}</b>${p.diary.slice(-3).reverse().map(e=>entryHtml(e)).join('')||`<p class="mlc-muted">${tr('noEntries')}</p>`}</section>
+    <section class="mlc-card">${confirmDel===p.id?`<p>${esc(tr('removeAsk',p.name))}</p><p class="mlc-row"><button class="mlc-btn primary" data-action="removeYes">${tr('removeYes')}</button><button class="mlc-btn" data-action="cancel">${tr('cancel')}</button></p>`:`<button class="mlc-btn" data-action="remove">${esc(tr('removePet',p.name))}</button>`}</section>`;
   }
   function care(){return `${picker()}${petBlock()}<section class="mlc-card"><b>${tr('careTitle')}</b><label class="mlc-label">${tr('careBy')}</label><select id="mlc-actor" class="mlc-select"><option value="user">${tr('bondUser')}</option><option value="character">${tr('bondCharacter')}</option></select><div class="mlc-grid">${['feed','water','walk','play','cuddle','rest','clean'].map(k=>`<button class="mlc-btn" data-care="${k}">${tr('care_'+k)}</button>`).join('')}</div><p class="mlc-muted">${tr('careNote')}</p></section>`;}
   function diary(){const p=cur();return `${picker()}<section class="mlc-card"><b>${tr('diaryTitle')}</b><form id="mlc-diary"><label class="mlc-label">${tr('entryType')}</label><select class="mlc-select" name="category">${['daily','memory','health','growth'].map(k=>`<option value="${k}">${tr('type_'+k)}</option>`).join('')}</select><label class="mlc-label">${tr('content')}</label><textarea class="mlc-area" name="text" maxlength="500" required></textarea><p><button class="mlc-btn primary">${tr('addEntry')}</button></p></form></section><section class="mlc-card"><b>${tr('allEntries')}</b>${p.diary.slice().reverse().map(e=>entryHtml(e)).join('')||`<p class="mlc-muted">${tr('noEntries')}</p>`}</section>`;}
@@ -199,6 +200,7 @@ export function setup(ctx){
     busy=pending.size>0;
     if(payload?.type==='state'){
       state=payload.state||null;available=!!payload.chatAvailable;
+      if(doneType==='remove'){view='home';confirmDel=null;}
       if(doneType==='create'&&pets().length){sel=pets()[pets().length-1].id;view='home';}
       else if(!pets().some(x=>x.id===sel))sel=pets()[0]?pets()[0].id:null;
       syncLang();
@@ -208,7 +210,7 @@ export function setup(ctx){
     if(doneType==='setLang')formSnap=null;
   });
   const evUnsubs=[];
-  const onChat=cid=>{const next=(typeof cid==='string'&&cid)?cid:null;if(next===currentChatId)return;currentChatId=next;view='home';state=null;sel=null;if(next)send('load');else{available=false;render();}};
+  const onChat=cid=>{const next=(typeof cid==='string'&&cid)?cid:null;if(next===currentChatId)return;currentChatId=next;view='home';state=null;sel=null;confirmDel=null;if(next)send('load');else{available=false;render();}};
   try{evUnsubs.push(ctx.events.on('CHAT_SWITCHED',p=>onChat(p&&p.chatId)));}catch(e){}
   try{evUnsubs.push(ctx.events.on('CHAT_CHANGED',p=>{if(p&&typeof p.chatId==='string'&&p.chatId&&p.chatId!==currentChatId)onChat(p.chatId);}));}catch(e){}
   root.addEventListener('change',e=>{
@@ -222,10 +224,12 @@ export function setup(ctx){
       lang=v;prefExplicit=true;writePref(v);
       if(state&&pets().length&&state.lang!==v){syncedKey=currentChatId+':'+v;send('setLang');}else{render();formSnap=null;}
     }
-    else if(b.dataset.pet){sel=b.dataset.pet;if(view==='add')view='home';render();}
+    else if(b.dataset.pet){sel=b.dataset.pet;confirmDel=null;if(view==='add')view='home';render();}
+    else if(b.dataset.action==='remove'){confirmDel=cur()&&cur().id;render();}
+    else if(b.dataset.action==='removeYes'){const id=confirmDel;confirmDel=null;if(id)send('remove',{petId:id});else render();}
     else if(b.dataset.action==='addpet'){view='add';render();}
-    else if(b.dataset.action==='cancel'){view='home';render();}
-    else if(b.dataset.view){view=b.dataset.view;render();}
+    else if(b.dataset.action==='cancel'){view='home';confirmDel=null;render();}
+    else if(b.dataset.view){view=b.dataset.view;confirmDel=null;render();}
     else if(b.dataset.action==='reload')send('load');
     else if(b.dataset.action==='event')send('event',{petId:cur()&&cur().id});
     else if(b.dataset.care)send('care',{petId:cur()&&cur().id,action:b.dataset.care,actor:root.querySelector('#mlc-actor')?.value||'user'});

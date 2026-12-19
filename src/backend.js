@@ -158,6 +158,7 @@ const L10N = {
     present: (names, count) => `${count > 1 ? '이 반려동물들(' + names + ')은(는)' : '이 반려동물 ' + names + '은(는)'} 지금 장면에 실제로 함께 있다. 상황이 맞으면 자연스럽게 등장시키거나 언급하고, 현재 상태·최근 일에 맞게 반응해도 좋다(캐릭터와 유저를 구분해 인식한다). 단, 억지로 끼워넣지 말고, 기록되지 않은 사건을 지어내지 말며, 유저의 행동·감정·대사는 대신 정하지 않는다.`,
     err: {
       hasPet: '이 대화방에는 이미 반려동물이 있습니다.',
+      noSuchPet: '해당 반려동물을 찾을 수 없습니다.',
       maxPets: `한 대화방에는 반려동물을 최대 ${MAX_PETS}마리까지 등록할 수 있습니다.`,
       needNameSpecies: '이름과 동물 종류를 입력해 주세요.',
       needPet: '먼저 이 대화방의 반려동물을 등록해 주세요.',
@@ -190,6 +191,7 @@ const L10N = {
     present: (names, count) => `${names} ${count > 1 ? 'are' : 'is'} physically present in the current scene. Work them in naturally or mention them when it fits, and react in line with their current state and recent events (the character and the user are recognized as different people). Don't force the pet in, don't invent events that aren't logged, and never decide the user's actions, feelings, or dialogue for them.`,
     err: {
       hasPet: 'This chat already has a pet.',
+      noSuchPet: 'That pet could not be found.',
       maxPets: `A chat can have up to ${MAX_PETS} pets.`,
       needNameSpecies: 'Please enter a name and choose a type of animal.',
       needPet: 'Please register a pet for this chat first.',
@@ -362,6 +364,11 @@ spindle.onFrontendMessage(async (payload, userId) => {
         logNote(pet, note, payload.category);
       } else if (payload.type === 'event') {
         applyEvent(state, pet, Math.floor(Math.random() * EVENTS.length), lang);
+      } else if (payload.type === 'remove') {
+        // Only an exact id match removes anything (never falls back to the first pet).
+        const idx = state.pets.findIndex(x => x.id === payload.petId);
+        if (idx < 0) throw new Error(T.err.noSuchPet);
+        state.pets.splice(idx, 1);
       } else {
         return;
       }
